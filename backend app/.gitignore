@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.venv/
+db.sqlite3
+.env
+
+test-profile-media/
+venv/

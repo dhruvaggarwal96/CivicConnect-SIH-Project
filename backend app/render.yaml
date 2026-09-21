@@ -1,0 +1,26 @@
+services:
+    - type: web
+      name: civicconnect-api
+      runtime: python
+      buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate
+      startCommand: gunicorn config.wsgi:application --bind 0.0.0.0:$PORT
+      healthCheckPath: /health/
+      envVars:
+          - key: DJANGO_DEBUG
+            value: "false"
+          - key: DJANGO_SECRET_KEY
+            generateValue: true
+          - key: DJANGO_ALLOWED_HOSTS
+            sync: false
+          - key: DJANGO_CORS_ORIGINS
+            sync: false
+          - key: DJANGO_CSRF_TRUSTED_ORIGINS
+            sync: false
+          - key: TURSO_DATABASE_URL
+            sync: false
+          - key: TURSO_AUTH_TOKEN
+            sync: false
+          - key: GROQ_AI_API
+            sync: false
+          - key: GOOGLE_MAPS_API_KEY
+            sync: false

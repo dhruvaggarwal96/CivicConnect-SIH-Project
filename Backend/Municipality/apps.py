@@ -1,0 +1,7 @@
+from django.apps import AppConfig
+
+
+class MunicipalityConfig(AppConfig):
+    name = "Municipality"
+    label = "municipality"
+    verbose_name = "Municipal Corporation portal"
