@@ -1,3 +1,35 @@
-Dashboard
+---------------------------Dashboard---------------------------
+terminal-
+cd Dashboard
+npm run dev
+
 Email: admin@example.com
 Password: CivicConnect@2026
+
+---------------------------Model---------------------------
+terminal 1 - 
+cd 'C:\Users\LENOVO\Desktop\Again\Backend\ml-service'
+py -m venv .venv
+uvicorn main:app --host 0.0.0.0 --port 8001
+
+terminal 2-
+cd 'C:\Users\LENOVO\Desktop\Again\Backend'
+npm run dev
+
+terminal 3-
+cd 'C:\Users\LENOVO\Desktop\Again\model'
+npm run dev
+
+---------------------------Backend App--------------------------- 
+terminal-
+cd C:\Users\LENOVO\Desktop\Again\Backend
+py manage.py runserver 0.0.0.0:8000
+
+---------------------------App--------------------------- 
+terminal - 
+cd C:\Users\LENOVO\Desktop\Again\App
+npx expo start
+
+or 
+
+npx expo run:android
