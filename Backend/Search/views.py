@@ -231,14 +231,10 @@ def location_suggestions(request):
             location_bias=location_bias,
         )
         print("suggestions", suggestions)
-    except Exception as e:
-        print(e)
-        print("GooglePlacesError")
+    except GooglePlacesNotConfigured:
+        return response_error("Google Maps location search has not been configured.", status=503)
+    except GooglePlacesError:
         return response_error("Unable to search locations.", status=502)
-    # except GooglePlacesNotConfigured:
-    #     return response_error("Google Maps location search has not been configured.", status=503)
-    # except GooglePlacesError:
-    #     return response_error("Google Maps location search is temporarily unavailable.", status=502)
 
     return JsonResponse(
         {

@@ -201,6 +201,11 @@ MAILERS = {
 
 AUTH_USER_MODEL = 'adminauth.AdminUser'
 
+# Shared secret used only by the server-to-server model-report handoff. Set the
+# same value as MUNICIPAL_MODEL_INGEST_TOKEN in Backend/.env; do not expose it
+# to either browser application.
+MUNICIPAL_MODEL_INGEST_TOKEN = os.getenv("MUNICIPAL_MODEL_INGEST_TOKEN", "")
+
 # For testing, allow requests from any browser origin. Tighten this before
 # production by switching back to an explicit allowlist.
 CORS_ALLOW_ALL_ORIGINS = os.getenv(

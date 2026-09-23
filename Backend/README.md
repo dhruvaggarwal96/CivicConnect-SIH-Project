@@ -42,7 +42,19 @@ uvicorn main:app --host 0.0.0.0 --port 8001
 
 Put the Roboflow key and model ID in `ml-service/.env`, not in the Expo or Dashboard projects. The API stores the photo, GPS, AI detections, pothole count, calibrated/manual size estimate, priority score, ward, municipal body, and ticket state. It includes a clearly labelled demo-only fallback when `DEMO_ML_MODE=true`.
 
-The initial ward polygon is a **sample demonstration boundary**. Before deployment, import official municipality/ward GeoJSON into the `wards` table; the API uses point-in-polygon matching to route reports to the correct body.
+The initial ward polygon is a **sample demonstration boundary**. Before deployment, import official municipality/ward GeoJSON into the municipal Django backend; the API uses point-in-polygon matching to route reports to the correct body.
+
+## Dashboard synchronization
+
+Every successful `POST /api/road-condition` creates its existing immutable
+`RD-…` ticket and then sends the model result to the Django municipal API. The
+dashboard receives the category, GPS coordinates, report timestamp, confidence,
+priority score, priority factors, detections, and the ticket number.
+
+Set the same `MUNICIPAL_MODEL_INGEST_TOKEN` value in both `Backend/.env` and
+`Backend app/.env`. `MUNICIPAL_BACKEND_URL` defaults to `http://127.0.0.1:8000`.
+The Node response includes `dashboardSync`; `synced` means the report was routed
+to a ward, while `unassigned` means no configured ward contains the GPS point.
 
 ## Request examples
 

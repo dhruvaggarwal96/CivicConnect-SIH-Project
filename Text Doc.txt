@@ -33,3 +33,26 @@ npx expo start
 or 
 
 npx expo run:android
+
+
+---------------------------Git Update--------------------------- 
+# 1. Open your project folder
+cd path/to/your-project
+
+# 2. Check changed files
+git status
+
+# 3. Get the latest version from GitHub
+git pull origin main
+
+# 4. Add your updated file
+git add filename.py
+
+# Or add all changed files
+git add .
+
+# 5. Create a commit
+git commit -m "Updated project files"
+
+# 6. Upload changes to GitHub
+git push origin main

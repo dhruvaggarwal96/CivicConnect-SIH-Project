@@ -53,7 +53,6 @@ import {
     X,
 } from "lucide-react";
 import "./App.css";
-import ComplaintManagement from "./ComplaintManagement.jsx";
 import MunicipalPortal from "./MunicipalPortal.jsx";
 import AuthorityRegister from "./AuthorityRegister.jsx";
 import { municipalLogin, setMunicipalToken } from "./municipalApi.js";
@@ -2070,7 +2069,7 @@ function AppShell() {
             <Route path="/legacy-register" element={<Register />} />
             <Route path="/dashboard" element={<MunicipalPortal />} />
             <Route path="/legacy-dashboard" element={<MunicipalDashboard />} />
-            <Route path="/complaints" element={<ComplaintManagement />} />
+            <Route path="/complaints" element={<MunicipalPortal />} />
             <Route path="/citizen-dashboard" element={<CitizenDashboard />} />
             <Route
                 path="*"

@@ -31,9 +31,12 @@ import {
     backendStatus,
     getMunicipalDashboard,
     getMunicipalMe,
+    getMunicipalModelReports,
     getMunicipalProblems,
     getMunicipalStaff,
+    normalizeModelReport,
     normalizeProblem,
+    updateMunicipalModelReport,
     updateMunicipalProblem,
 } from "./municipalApi.js";
 
@@ -52,6 +55,9 @@ const categories = [
     "Streetlight",
     "Water leak",
     "Drainage",
+    "Flooding",
+    "Road Blockage",
+    "Accident",
     "Other",
 ];
 const badgeStyles = {
@@ -397,6 +403,7 @@ function ComplaintToolbar({ filters, setFilters }) {
                 className="h-9 rounded-md border border-[#dce4ed] px-2 text-xs text-[#60718a]"
             >
                 <option>All priorities</option>
+                <option>Critical</option>
                 <option>High</option>
                 <option>Medium</option>
                 <option>Low</option>
@@ -628,7 +635,8 @@ function ComplaintsView({ complaints, tab, setTab, setSelectedId }) {
                     (filters.priority === "All priorities" ||
                         item.priority === filters.priority) &&
                     (tab === "All Complaints" ||
-                        (tab === "High Priority" && item.priority === "High") ||
+                        (tab === "High Priority" &&
+                            ["Critical", "High"].includes(item.priority)) ||
                         (tab === "In Progress" &&
                             item.status === "In Progress") ||
                         (tab === "Resolved" && item.status === "Resolved")),
@@ -693,51 +701,49 @@ function Overview({
             </div>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
                 <StatCard
-                    label="Total Complaints"
-                    value={summary?.total_problem_count ?? complaints.length}
+                    label="Total reports"
+                    value={complaints.length}
                     trend="Live"
                     icon={ClipboardList}
                 />
                 <StatCard
-                    label="New Complaints"
-                    value={
-                        summary?.reported_problem_count ??
-                        count((item) => item.status === "New")
-                    }
+                    label="New reports"
+                    value={count((item) => item.status === "New")}
                     trend="Live"
                     icon={FileText}
                     tone="teal"
                 />
                 <StatCard
                     label="In Progress"
-                    value={
-                        summary?.in_progress_problem_count ??
-                        count((item) => item.status === "In Progress")
-                    }
+                    value={count((item) => item.status === "In Progress")}
                     trend="Live"
                     icon={Activity}
                     tone="amber"
                 />
                 <StatCard
                     label="Resolved"
-                    value={
-                        summary?.solved_problem_count ??
-                        count((item) => item.status === "Resolved")
-                    }
+                    value={count((item) => item.status === "Resolved")}
                     trend="Live"
                     icon={CheckCircle2}
                     tone="teal"
                 />
                 <StatCard
-                    label="Total upvotes"
-                    value={summary?.total_upvotes ?? 0}
+                    label="Critical model reports"
+                    value={
+                        dashboard?.model_report_summary?.critical ??
+                        count((item) =>
+                            item.isModelReport && item.priority === "Critical")
+                    }
                     trend="Live"
                     icon={Clock3}
                     tone="red"
                 />
                 <StatCard
-                    label="Resolution rate"
-                    value={`${summary?.resolution_rate_percent ?? 0}%`}
+                    label="Model reports"
+                    value={
+                        dashboard?.model_report_summary?.total ??
+                        count((item) => item.isModelReport)
+                    }
                     trend="Live"
                     icon={AlertTriangle}
                     tone="red"
@@ -751,7 +757,7 @@ function Overview({
                                 Recent problems
                             </h2>
                             <p className="mt-1 text-[11px] text-[#8b98aa]">
-                                Latest reports from citizens
+                                Live citizen and model reports
                             </p>
                         </div>
                         <AlertTriangle size={18} className="text-[#c76b62]" />
@@ -1369,12 +1375,16 @@ export default function MunicipalPortal() {
     useEffect(() => {
         Promise.all([
             getMunicipalProblems(),
+            getMunicipalModelReports(),
             getMunicipalStaff(),
             getMunicipalDashboard(),
             getMunicipalMe(),
         ])
-            .then(([problemResult, staffResult, dashboardResult, meResult]) => {
-                setComplaints(problemResult.problems.map(normalizeProblem));
+            .then(([problemResult, modelResult, staffResult, dashboardResult, meResult]) => {
+                setComplaints([
+                    ...modelResult.model_reports.map(normalizeModelReport),
+                    ...problemResult.problems.map(normalizeProblem),
+                ].sort((first, second) => second.score - first.score));
                 setStaff(staffResult.staff);
                 setDashboard(dashboardResult);
                 setMunicipalUser(meResult.municipal_user);
@@ -1391,12 +1401,17 @@ export default function MunicipalPortal() {
             payload.municipal_note = changes.municipal_note;
         if (changes.assigned_to_id !== undefined)
             payload.assigned_to_id = changes.assigned_to_id;
-        updateMunicipalProblem(selected?.backendId, payload)
+        const updateReport = selected?.isModelReport
+            ? updateMunicipalModelReport(selected.backendId, payload)
+            : updateMunicipalProblem(selected?.backendId, payload);
+        updateReport
             .then((result) =>
                 setComplaints((current) =>
                     current.map((item) =>
                         item.id === selectedId
-                            ? normalizeProblem(result.problem)
+                            ? selected?.isModelReport
+                                ? normalizeModelReport(result.model_report)
+                                : normalizeProblem(result.problem)
                             : item,
                     ),
                 ),

@@ -45,6 +45,9 @@ export function getMunicipalMe() {
 export function getMunicipalProblems() {
     return request("/api/municipal/problems/?page_size=100&sort=newest");
 }
+export function getMunicipalModelReports() {
+    return request("/api/municipal/model-reports/");
+}
 export function getMunicipalStaff() {
     return request("/api/municipal/staff/");
 }
@@ -54,6 +57,16 @@ export function updateMunicipalProblem(id, changes) {
         method: "PATCH",
         body: JSON.stringify(changes),
     });
+}
+
+export function updateMunicipalModelReport(routeNumber, changes) {
+    return request(
+        `/api/municipal/model-reports/${encodeURIComponent(routeNumber)}/`,
+        {
+            method: "PATCH",
+            body: JSON.stringify(changes),
+        },
+    );
 }
 
 export function normalizeProblem(problem) {
@@ -85,6 +98,41 @@ export function normalizeProblem(problem) {
         officer: problem.assigned_to?.full_name || "Unassigned",
         deadline: "Not set",
         image: problem.image_url || "No report photo",
+    };
+}
+
+export function normalizeModelReport(report) {
+    const status =
+        { reported: "New", in_progress: "In Progress", solved: "Resolved" }[
+            report.status
+        ] || report.status_label;
+    const wardLabel = report.ward
+        ? `Ward ${report.ward.ward_number} · ${report.ward.name}`
+        : "Jurisdiction pending";
+    return {
+        ...report,
+        id: report.route_number,
+        backendId: report.route_number,
+        isModelReport: true,
+        category: report.category,
+        location: wardLabel,
+        date: new Date(report.reported_at).toLocaleString([], {
+            dateStyle: "medium",
+            timeStyle: "short",
+        }),
+        priority: report.priority_level,
+        score: report.priority_score,
+        status,
+        department:
+            report.municipality?.department_name ||
+            report.municipality?.name ||
+            "Unassigned municipality",
+        officer: report.assigned_to?.full_name || "Unassigned",
+        deadline: "Not set",
+        image_url: report.photo_url || null,
+        routeNumber: report.route_number,
+        wardName: report.ward?.name || null,
+        municipalityName: report.municipality?.name || null,
     };
 }
 

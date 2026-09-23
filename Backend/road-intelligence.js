@@ -122,6 +122,81 @@ function displayIssue(issueType) {
   return issueType.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
+function modelReportDescription({ issueType, confidence, potholeCount, priorityLevel, modelNote }) {
+  const details = [
+    `${displayIssue(issueType)} detected by the road-condition model (${Math.round(confidence * 100)}% confidence).`,
+    potholeCount ? `${potholeCount} pothole detection${potholeCount === 1 ? '' : 's'} found.` : '',
+    `${priorityLevel} priority assessment.`,
+    cleanText(modelNote),
+  ].filter(Boolean);
+  return details.join(' ');
+}
+
+async function syncModelReportToMunicipalDashboard(report) {
+  const backendUrl = cleanText(process.env.MUNICIPAL_BACKEND_URL) || 'http://127.0.0.1:8000';
+  const ingestToken = cleanText(process.env.MUNICIPAL_MODEL_INGEST_TOKEN);
+  if (!ingestToken) {
+    return {
+      status: 'not_configured',
+      message: 'Set MUNICIPAL_MODEL_INGEST_TOKEN in Backend/.env and Backend app/.env to synchronize model reports.',
+    };
+  }
+
+  const publicRoadApiUrl = (cleanText(process.env.ROAD_API_PUBLIC_URL) || `http://127.0.0.1:${process.env.PORT ?? 4000}`).replace(/\/$/, '');
+  let response;
+  try {
+    response = await fetch(`${backendUrl.replace(/\/$/, '')}/api/municipal/model-reports/ingest/`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Model-Ingest-Token': ingestToken,
+      },
+      body: JSON.stringify({
+        routeNumber: report.ticketId,
+        sourceReportId: report.sourceReportId,
+        transportRouteId: report.transportRouteId,
+        category: displayIssue(report.issueType),
+        description: modelReportDescription(report),
+        photoUrl: `${publicRoadApiUrl}${report.photoPath}`,
+        latitude: report.latitude,
+        longitude: report.longitude,
+        confidence: report.confidence,
+        predictionCount: report.predictionCount,
+        potholeCount: report.potholeCount,
+        maxPotholeDiameterCm: report.maxPotholeDiameterCm,
+        priorityScore: report.priorityScore,
+        trafficLevel: report.trafficLevel,
+        nearSensitiveSite: report.nearSensitiveSite,
+        repeatedReports: report.repeatedReports,
+        modelMode: report.modelMode,
+        modelNote: report.modelNote,
+        detections: report.detections,
+        reportedAt: report.reportedAt,
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    return {
+      status: 'failed',
+      message: 'The municipal backend could not be reached; the model report remains saved locally.',
+    };
+  }
+
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    return {
+      status: 'failed',
+      message: payload.detail || payload.error || 'The municipal backend rejected the model report.',
+    };
+  }
+  return {
+    status: payload.routing_status === 'assigned' ? 'synced' : 'unassigned',
+    message: payload.detail || 'Model report synchronized.',
+    municipality: payload.model_report?.municipality ?? null,
+    ward: payload.model_report?.ward ?? null,
+  };
+}
+
 async function runRoadModel(filePath, mimeType, demoIssueType) {
   let response;
   try {
@@ -197,12 +272,25 @@ async function createRoadIntelligence({ run, get, all }) {
       municipality_id TEXT,
       status TEXT NOT NULL DEFAULT 'open',
       assigned_to TEXT,
+      dashboard_sync_status TEXT NOT NULL DEFAULT 'pending',
+      dashboard_sync_error TEXT,
+      dashboard_synced_at TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       FOREIGN KEY (ward_id) REFERENCES wards(id),
       FOREIGN KEY (municipality_id) REFERENCES municipalities(id)
     )
   `);
+  // Add the synchronization columns to databases created before this
+  // integration without discarding any existing road reports.
+  const existingColumns = new Set((await all('PRAGMA table_info(road_reports)')).map((column) => column.name));
+  for (const [name, definition] of [
+    ['dashboard_sync_status', "TEXT NOT NULL DEFAULT 'pending'"],
+    ['dashboard_sync_error', 'TEXT'],
+    ['dashboard_synced_at', 'TEXT'],
+  ]) {
+    if (!existingColumns.has(name)) await run(`ALTER TABLE road_reports ADD COLUMN ${name} ${definition}`);
+  }
   await run('CREATE INDEX IF NOT EXISTS idx_road_reports_status_time ON road_reports(status, created_at DESC)');
   await run('CREATE INDEX IF NOT EXISTS idx_road_reports_issue_location ON road_reports(issue_type, latitude, longitude)');
 
@@ -253,7 +341,9 @@ async function createRoadIntelligence({ run, get, all }) {
         rr.priority_score AS priorityScore, rr.priority_level AS priorityLevel, rr.traffic_level AS trafficLevel,
         rr.near_sensitive_site AS nearSensitiveSite, rr.repeated_reports AS repeatedReports, rr.photo_path AS photoPath,
         rr.model_mode AS modelMode, rr.model_note AS modelNote, rr.detections_json AS detectionsJson,
-        rr.latitude, rr.longitude, rr.status, rr.assigned_to AS assignedTo, rr.created_at AS createdAt, rr.updated_at AS updatedAt,
+        rr.latitude, rr.longitude, rr.status, rr.assigned_to AS assignedTo,
+        rr.dashboard_sync_status AS dashboardSyncStatus, rr.dashboard_sync_error AS dashboardSyncError,
+        rr.dashboard_synced_at AS dashboardSyncedAt, rr.created_at AS createdAt, rr.updated_at AS updatedAt,
         w.ward_number AS wardNumber, w.name AS wardName, m.name AS municipalityName, m.department_name AS departmentName,
         m.contact_name AS contactName, m.contact_phone AS contactPhone, m.contact_email AS contactEmail
       FROM road_reports rr
@@ -273,6 +363,40 @@ async function createRoadIntelligence({ run, get, all }) {
   }
 
   const router = express.Router();
+
+  async function recordDashboardSync(report, result) {
+    const synced = result.status === 'synced' || result.status === 'unassigned';
+    await run(
+      `UPDATE road_reports
+       SET dashboard_sync_status = ?, dashboard_sync_error = ?, dashboard_synced_at = ?
+       WHERE ticket_id = ?`,
+      [
+        result.status,
+        result.status === 'failed' || result.status === 'not_configured' ? result.message : null,
+        synced ? new Date().toISOString() : null,
+        report.ticketId,
+      ],
+    );
+  }
+
+  async function retryPendingDashboardSyncs() {
+    const pendingReports = await listRoadReports();
+    const retryable = pendingReports.filter((report) =>
+      ['pending', 'failed', 'not_configured'].includes(report.dashboardSyncStatus));
+    for (const report of retryable) {
+      const result = await syncModelReportToMunicipalDashboard({
+        ...report,
+        sourceReportId: report.id,
+        transportRouteId: report.routeId,
+        maxPotholeDiameterCm: report.maxPotholeDiameterCm,
+        priorityScore: report.priorityScore,
+        priorityLevel: report.priorityLevel,
+        reportedAt: report.createdAt,
+      });
+      await recordDashboardSync(report, result);
+    }
+    return retryable.length;
+  }
 
   router.post('/road-condition', upload.single('photo'), async (request, response, next) => {
     try {
@@ -350,6 +474,29 @@ async function createRoadIntelligence({ run, get, all }) {
       );
       const ticketId = `RD-${String(created.id).padStart(4, '0')}`;
       await run('UPDATE road_reports SET ticket_id = ? WHERE id = ?', [ticketId, created.id]);
+      const dashboardSync = await syncModelReportToMunicipalDashboard({
+        ticketId,
+        sourceReportId: created.id,
+        transportRouteId: routeId,
+        issueType,
+        confidence,
+        predictionCount: detections.length,
+        potholeCount: potholes.length,
+        maxPotholeDiameterCm,
+        priorityScore: priority.priorityScore,
+        priorityLevel: priority.priorityLevel,
+        trafficLevel,
+        nearSensitiveSite,
+        repeatedReports,
+        modelMode: cleanText(modelResult.modelMode) || 'roboflow',
+        modelNote: cleanText(modelResult.note),
+        detections,
+        latitude,
+        longitude,
+        photoPath,
+        reportedAt: createdAt,
+      });
+      await recordDashboardSync({ ticketId }, dashboardSync);
 
       return response.status(201).json({
         ticketId,
@@ -367,6 +514,7 @@ async function createRoadIntelligence({ run, get, all }) {
           department: jurisdiction.departmentName,
           contactName: jurisdiction.contactName,
         } : null,
+        dashboardSync,
         modelMode: modelResult.modelMode,
         note: modelResult.note || null,
       });
@@ -405,6 +553,7 @@ async function createRoadIntelligence({ run, get, all }) {
     uploadDirectory,
     listRoadReports,
     getOpenRoadIssueCount: async () => Number((await get("SELECT COUNT(*) AS count FROM road_reports WHERE status != 'resolved'"))?.count ?? 0),
+    retryPendingDashboardSyncs,
   };
 }
 

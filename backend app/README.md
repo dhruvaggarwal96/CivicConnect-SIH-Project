@@ -220,3 +220,43 @@ The React/Vite dashboard can call the Django API from `http://localhost:5173` or
 ```powershell
 $env:DJANGO_CORS_ORIGINS = "https://portal.example.gov.in"
 ```
+
+### AI model reports and ward routing
+
+The Node model backend posts completed road-condition analyses to
+`POST /api/municipal/model-reports/ingest/`. This is a server-to-server route:
+it requires the `X-Model-Ingest-Token` header and uses the shared
+`MUNICIPAL_MODEL_INGEST_TOKEN` environment value. Browser and Expo clients must
+never call it or receive that token.
+
+Django owns the authoritative ward-boundary data. At ingestion time it checks
+the submitted GPS point against the stored GeoJSON Polygon or MultiPolygon,
+assigns the matched ward and municipality, and preserves the Node-generated
+`RD-…` ticket as `route_number`. A normal municipal officer sees only model
+reports belonging to municipalities they are assigned to; a superuser can see
+unmatched reports as well.
+
+Import official boundaries before operating the system. A FeatureCollection can
+use `properties.ward_number` (or `wardNumber`/`ward`), with optional `code` and
+`name`:
+
+```powershell
+py manage.py import_wards .\wards.geojson `
+  --municipality-code DELHI-MC `
+  --municipality-name "Delhi Municipal Corporation" `
+  --department "Roads and Drainage" --replace
+```
+
+For a local demonstration only, the repository includes
+`Municipality/demo_wards.geojson`. After importing boundaries, use Django Admin
+to add the relevant municipal officers to the municipality's **staff members**.
+The live dashboard then uses:
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/municipal/model-reports/` | Ward- and municipality-scoped list of model-created reports. Filters: `status`, `priority`, `municipality`, `ward`. |
+| `GET/PATCH /api/municipal/model-reports/<RD-ticket>/` | View or update municipal status, officer, and official note. |
+
+An out-of-bound GPS point is recorded as `unassigned` and intentionally remains
+hidden from regular municipal officers until an authorized administrator adds
+the correct boundary or handles it as a superuser.

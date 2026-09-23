@@ -1,0 +1,17 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "code": "DEMO-CENTRAL-WARD-12",
+        "ward_number": "12",
+        "name": "Central Zone"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[[77.17, 28.57], [77.27, 28.57], [77.27, 28.67], [77.17, 28.67], [77.17, 28.57]]]
+      }
+    }
+  ]
+}

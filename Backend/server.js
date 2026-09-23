@@ -354,6 +354,12 @@ initialiseDatabase()
     app.listen(port, '0.0.0.0', () => {
       console.log(`Urban Intelligence API running at http://localhost:${port}`);
     });
+    // A report is kept locally first, so transient Django downtime cannot lose
+    // it. Retry any incomplete handoffs after startup and once per minute.
+    const retryDashboardSyncs = () => roadIntelligence.retryPendingDashboardSyncs()
+      .catch((error) => console.error('Municipal dashboard synchronization retry failed:', error.message));
+    retryDashboardSyncs();
+    setInterval(retryDashboardSyncs, 60_000).unref();
   })
   .catch((error) => {
     console.error('Database setup failed:', error);

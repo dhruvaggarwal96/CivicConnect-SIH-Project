@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Problem, ProblemStatusUpdate, ProblemUpvote
+from .models import ModelReport, Problem, ProblemStatusUpdate, ProblemUpvote
 
 
 @admin.register(Problem)
@@ -34,3 +34,16 @@ class ProblemStatusUpdateAdmin(admin.ModelAdmin):
     list_filter = ("status", "created_at")
     search_fields = ("problem__description", "updated_by__email")
     readonly_fields = ("problem", "status", "note", "updated_by", "created_at")
+
+
+@admin.register(ModelReport)
+class ModelReportAdmin(admin.ModelAdmin):
+    list_display = (
+        "route_number", "category", "priority_score", "priority_level",
+        "municipality", "ward", "status", "reported_at",
+    )
+    list_filter = ("priority_level", "status", "municipality", "ward", "category")
+    search_fields = ("route_number", "category", "municipality__name", "ward__name")
+    readonly_fields = (
+        "route_number", "source_report_id", "reported_at", "created_at", "updated_at",
+    )
