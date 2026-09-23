@@ -1,0 +1,3 @@
+Dashboard
+Email: admin@example.com
+Password: CivicConnect@2026
