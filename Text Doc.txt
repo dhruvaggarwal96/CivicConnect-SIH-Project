@@ -6,6 +6,9 @@ npm run dev
 Email: admin@example.com
 Password: CivicConnect@2026
 
+App
+Email - dhruv@gmail.com
+password - @IAMDHRUV@9058
 ---------------------------Model---------------------------
 terminal 1 - 
 cd 'C:\Users\LENOVO\Desktop\Again\Backend\ml-service'
@@ -56,3 +59,126 @@ git commit -m "Updated project files"
 
 # 6. Upload changes to GitHub
 git push origin main
+
+
+
+-----------------------Model Details------------------------------
+CivicConnect AI Model
+CivicConnect currently uses a Roboflow RF-DETR Small object-detection model.
+Model identity
+- Model family: RF-DETR
+- Model size: Small
+- Task: Object detection
+- Roboflow model: dhruv-aggarwal/city-issue-detector-jcmki-1-rfdetr-small-t2
+- Detection classes:
+  - Pothole
+  - Garbage
+  - Waterlogging
+The model does not only classify an image. It identifies the problem inside the image and returns a bounding box around the detected object.
+Model output
+For every detected problem, the model can provide:
+- Problem class
+- Bounding-box coordinates
+- Confidence score
+- Number of detected objects
+- Original image or video frame
+- Timestamp
+- GPS location supplied by the Jetson Nano
+- Detection status
+Example output conceptually:
+{
+  "class": "pothole",
+  "confidence": 0.86,
+  "boundingBox": {
+    "x": 420,
+    "y": 210,
+    "width": 180,
+    "height": 120
+  }
+}
+Your current test output was:
+{
+  "predictions": []
+}
+This means that no object crossed the configured confidence threshold in that test image. It does not automatically mean that the model is broken.
+Current evaluation performance
+Metric	Result	Meaning
+mAP@50	60.7%	Overall detection quality at IoU 0.50
+Precision	63.0%	How many detections were correct
+Recall	58.1%	How many real problems were detected
+F1 score	60.1%	Balance between precision and recall
+Cloud API latency	11.0 ms	Roboflow cloud inference response time
+
+
+The model is usable for a prototype, but it may still miss some real-world problems.
+Important model weakness
+Roboflow’s evaluation indicates that the garbage class is missed more frequently than the other classes. This means garbage has weaker recall and more false negatives.
+Recommended improvements:
+- Add more garbage images.
+- Include different garbage sizes, shapes, colors, and lighting conditions.
+- Include crowded streets and partially hidden garbage.
+- Add day, night, shadow, rain, and motion-blur examples.
+- Include images from the actual fleet camera angle.
+- Review incorrect and missed predictions regularly.
+Visualization settings
+The Roboflow test interface currently uses:
+- Confidence threshold: 50%
+- Opacity threshold: 75%
+- Available overlays: confidence, labels, bounding boxes, censored predictions, and ground truth
+The 50% threshold is a trade-off:
+- Increasing it reduces false positives but may miss more problems.
+- Decreasing it detects more possible problems but may create more incorrect detections.
+The final threshold should be tested separately for potholes, garbage, and waterlogging.
+Real-world deployment flow
+1. Fleet camera captures an image or video frame.
+2. GPS supplies latitude, longitude, and timestamp.
+3. RF-DETR runs on or through the Jetson Nano deployment setup.
+4. The model detects potholes, garbage, or waterlogging.
+5. The system applies a confidence threshold.
+6. The Jetson sends the detection and GPS data to the server.
+7. The backend calculates priority.
+8. A unique ticket number is created.
+9. GPS is matched with ward boundaries.
+10. The ticket is assigned to the responsible municipal corporation.
+11. The report appears on the municipal dashboard.
+Important deployment distinction
+The reported 11 ms latency is Roboflow Cloud API latency. It is not the expected performance of the model on a Jetson Nano. Jetson performance must be measured separately after deployment, considering:
+- Jetson Nano RAM and power mode
+- Input image resolution
+- Video FPS
+- Model export/runtime format
+- TensorRT optimization
+- Whether inference is local or cloud-based
+- Network availability
+For continuous fleet operation, local Jetson inference is generally preferable because it reduces network dependency and reporting delay.
+Model’s role in CivicConnect
+The model only detects and describes the civic problem. It does not independently decide the municipality or resolve the complaint.
+The complete decision is:
+RF-DETR detection → GPS location → backend priority calculation → ward/municipality assignment → unique ticket → dashboard action.
+
+
+10:17 PM
+
+
+
+
+
+
+
+
+
+
+
+Missing Features
+- *** Video Detection ***
+
+
+
+
+
+
+- Dashboard 
+	- Home page wired
+	- Complaints 
+		- Filter
+	- 
