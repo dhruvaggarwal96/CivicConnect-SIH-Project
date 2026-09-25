@@ -173,10 +173,6 @@ Missing Features
 - *** Video Detection ***
 
 
-
-
-
-
 - Dashboard 
 	- Home page wired
 	- Complaints 

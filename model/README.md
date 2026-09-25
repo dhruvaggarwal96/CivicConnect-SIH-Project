@@ -1,6 +1,6 @@
 # Road AI Scanner page
 
-This is a separate web page for manual road-problem uploads. It sends the image or one sampled video frame to the existing Node Backend. The Backend calls the model service, saves the result in SQLite, finds the correct ward, and creates a municipal ticket.
+This is a separate web page for manual road-problem uploads. It sends images, or samples uploaded videos at **1 FPS** (up to 20 frames), to the existing Node Backend. The Backend calls the model service for each supported detection, saves the result in SQLite, finds the correct ward, creates a municipal ticket, and synchronizes it to the Django dashboard.
 
 ## 1. Run the model service
 
@@ -60,12 +60,12 @@ Open the localhost address Vite prints, usually `http://localhost:5173`.
 
 ```text
 User selects photo/video
-    -> video: page takes one clear frame at 25% of its duration
-    -> POST /api/road-condition with photo + GPS
+    -> video: page samples at 1 FPS, capped at 20 frames
+    -> each sampled frame is POSTed to /api/road-condition with GPS
     -> Python model service calls Roboflow
     -> Node API calculates priority and matches GPS to ward GeoJSON
-    -> SQLite road_reports table stores the ticket
-    -> page shows the result and saved ticket
+    -> frames with supported detections create RD tickets in SQLite
+    -> each ticket synchronizes to the Django municipal dashboard
 ```
 
 ## Important places to edit

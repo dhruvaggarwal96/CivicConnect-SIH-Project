@@ -91,25 +91,31 @@ function statusLabel(status: string) {
   return status.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
 }
 
-function createFrameFromVideo(file: File): Promise<File> {
-  return new Promise((resolve, reject) => {
-    const objectUrl = URL.createObjectURL(file)
-    const video = document.createElement('video')
-    video.preload = 'metadata'
-    video.muted = true
-    video.playsInline = true
-    video.src = objectUrl
+const VIDEO_SAMPLE_FPS = 1
+const MAX_VIDEO_FRAMES = 20
 
-    const cleanup = () => URL.revokeObjectURL(objectUrl)
-    video.onerror = () => {
+function waitForVideoEvent(video: HTMLVideoElement, eventName: 'loadedmetadata' | 'seeked' | 'error') {
+  return new Promise<void>((resolve, reject) => {
+    const onComplete = () => {
+      cleanup()
+      resolve()
+    }
+    const onError = () => {
       cleanup()
       reject(new Error('This video could not be read. Please use an MP4, MOV, or WEBM video.'))
     }
-    video.onloadedmetadata = () => {
-      const safeDuration = Number.isFinite(video.duration) ? video.duration : 1
-      video.currentTime = Math.min(Math.max(safeDuration * 0.25, 0.1), Math.max(safeDuration - 0.1, 0.1))
+    const cleanup = () => {
+      video.removeEventListener(eventName, onComplete)
+      video.removeEventListener('error', onError)
     }
-    video.onseeked = () => {
+    video.addEventListener(eventName, onComplete, { once: true })
+    video.addEventListener('error', onError, { once: true })
+  })
+}
+
+function createFrameFromVideo(video: HTMLVideoElement, file: File, timeSeconds: number, index: number): Promise<File> {
+  return new Promise((resolve, reject) => {
+    const captureFrame = () => {
       const longestSide = Math.max(video.videoWidth, video.videoHeight)
       const scale = longestSide > 1280 ? 1280 / longestSide : 1
       const canvas = document.createElement('canvas')
@@ -117,15 +123,42 @@ function createFrameFromVideo(file: File): Promise<File> {
       canvas.height = Math.max(1, Math.round(video.videoHeight * scale))
       canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height)
       canvas.toBlob((blob) => {
-        cleanup()
         if (!blob) {
           reject(new Error('Could not create an image frame from this video.'))
           return
         }
-        resolve(new File([blob], `${file.name.replace(/\.[^.]+$/, '')}-frame.jpg`, { type: 'image/jpeg' }))
+        resolve(new File([blob], `${file.name.replace(/\.[^.]+$/, '')}-frame-${index + 1}.jpg`, { type: 'image/jpeg' }))
       }, 'image/jpeg', 0.88)
     }
+    video.addEventListener('seeked', captureFrame, { once: true })
+    video.currentTime = timeSeconds
   })
+}
+
+async function createFramesFromVideo(file: File): Promise<File[]> {
+  const objectUrl = URL.createObjectURL(file)
+  const video = document.createElement('video')
+  video.preload = 'metadata'
+  video.muted = true
+  video.playsInline = true
+  video.src = objectUrl
+
+  try {
+    await waitForVideoEvent(video, 'loadedmetadata')
+    const duration = Number.isFinite(video.duration) ? video.duration : 0
+    if (duration <= 0 || !video.videoWidth || !video.videoHeight) {
+      throw new Error('The selected video has no readable frames.')
+    }
+    const frameCount = Math.min(Math.ceil(duration * VIDEO_SAMPLE_FPS), MAX_VIDEO_FRAMES)
+    const frames: File[] = []
+    for (let index = 0; index < frameCount; index += 1) {
+      const timeSeconds = Math.min((index / VIDEO_SAMPLE_FPS) + 0.01, Math.max(duration - 0.05, 0.01))
+      frames.push(await createFrameFromVideo(video, file, timeSeconds, index))
+    }
+    return frames
+  } finally {
+    URL.revokeObjectURL(objectUrl)
+  }
 }
 
 export default function App() {
@@ -137,11 +170,12 @@ export default function App() {
   const [isLocating, setIsLocating] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<ScanResult | null>(null)
+  const [videoProgress, setVideoProgress] = useState<{ current: number, total: number, tickets: number } | null>(null)
   const [reports, setReports] = useState<RoadReport[]>([])
   const [isLoadingReports, setIsLoadingReports] = useState(false)
 
   const acceptedHelp = useMemo(
-    () => isVideo ? 'A clear image frame at 25% of the video will be scanned.' : 'Use a clear, close image of the road problem.',
+    () => isVideo ? `Video is sampled at ${VIDEO_SAMPLE_FPS} FPS (up to ${MAX_VIDEO_FRAMES} frames). Every detected frame creates a municipal ticket and sends it for dashboard synchronization.` : 'Use a clear, close image of the road problem.',
     [isVideo],
   )
 
@@ -219,24 +253,39 @@ export default function App() {
     setIsSubmitting(true)
     setError(null)
     setResult(null)
+    setVideoProgress(null)
     try {
-      const imageForModel = isVideo ? await createFrameFromVideo(media) : media
-      const request = new FormData()
-      request.append('photo', imageForModel)
-      request.append('driverId', form.driverId)
-      request.append('busId', form.busId)
-      request.append('routeId', form.routeId)
-      request.append('latitude', form.latitude)
-      request.append('longitude', form.longitude)
-      request.append('trafficLevel', form.trafficLevel)
-      request.append('nearSensitiveSite', String(form.nearSensitiveSite))
-      if (form.potholeDiameterCm) request.append('potholeDiameterCm', form.potholeDiameterCm)
-      if (form.demoIssueType) request.append('demoIssueType', form.demoIssueType)
+      const modelFrames = isVideo ? await createFramesFromVideo(media) : [media]
+      let createdTickets = 0
+      let latestResult: ScanResult | null = null
 
-      const response = await fetch(`${apiUrl}/road-condition`, { method: 'POST', body: request })
-      const data = await response.json()
-      if (!response.ok) throw new Error(data.error ?? 'The road scan could not be completed.')
-      setResult(data)
+      for (const [index, imageForModel] of modelFrames.entries()) {
+        setVideoProgress(isVideo ? { current: index + 1, total: modelFrames.length, tickets: createdTickets } : null)
+        const request = new FormData()
+        request.append('photo', imageForModel)
+        request.append('driverId', form.driverId)
+        request.append('busId', form.busId)
+        request.append('routeId', form.routeId)
+        request.append('latitude', form.latitude)
+        request.append('longitude', form.longitude)
+        request.append('trafficLevel', form.trafficLevel)
+        request.append('nearSensitiveSite', String(form.nearSensitiveSite))
+        if (form.potholeDiameterCm) request.append('potholeDiameterCm', form.potholeDiameterCm)
+        if (form.demoIssueType) request.append('demoIssueType', form.demoIssueType)
+
+        const response = await fetch(`${apiUrl}/road-condition`, { method: 'POST', body: request })
+        const data = await response.json()
+        if (response.status === 422 && isVideo) continue
+        if (!response.ok) throw new Error(data.error ?? 'The road scan could not be completed.')
+        latestResult = data as ScanResult
+        createdTickets += 1
+        setVideoProgress(isVideo ? { current: index + 1, total: modelFrames.length, tickets: createdTickets } : null)
+      }
+
+      if (!latestResult) {
+        throw new Error('No supported road problem was detected in the sampled video frames.')
+      }
+      setResult(latestResult)
       await loadReports()
     } catch (scanError) {
       setError(scanError instanceof Error ? scanError.message : 'The road scan could not be completed.')
@@ -324,7 +373,8 @@ export default function App() {
             <label>Demo issue type<select value={form.demoIssueType} onChange={(event) => updateField('demoIssueType', event.target.value)}><option value="pothole">Pothole</option><option value="garbage">Garbage</option><option value="flooding">Flooding</option><option value="road_blockage">Road blockage</option><option value="accident">Accident</option></select></label>
           </details>
 
-          <button className="primary-button" type="submit" disabled={isSubmitting}>{isSubmitting ? <RefreshCw className="spin" size={18} /> : <ScanSearch size={18} />}{isSubmitting ? 'Analyzing road…' : 'Analyze and create ticket'}</button>
+          <button className="primary-button" type="submit" disabled={isSubmitting}>{isSubmitting ? <RefreshCw className="spin" size={18} /> : <ScanSearch size={18} />}{isSubmitting ? (videoProgress ? `Scanning frame ${videoProgress.current}/${videoProgress.total}` : 'Preparing scan…') : 'Analyze and create ticket'}</button>
+          {videoProgress && <p className="upload-help">{videoProgress.tickets} ticket{videoProgress.tickets === 1 ? '' : 's'} created; dashboard synchronization has been requested.</p>}
         </form>
 
         <aside className="result-column">
