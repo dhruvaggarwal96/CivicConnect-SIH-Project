@@ -45,3 +45,8 @@ coverage/
 .DS_Store
 Thumbs.db
 Desktop.ini
+text Doc.txt
+.env
+.venv
+__pycache__/
+node_modules/
