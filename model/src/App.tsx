@@ -24,6 +24,7 @@ type ScanResult = {
   ticketId: string
   issueType: string
   confidence: number
+  problemCount: number
   potholeCount: number
   estimatedDiameterCm: number | null
   diameterSource: string
@@ -61,10 +62,6 @@ type FormValues = {
   routeId: string
   latitude: string
   longitude: string
-  trafficLevel: 'Low' | 'Medium' | 'High'
-  nearSensitiveSite: boolean
-  potholeDiameterCm: string
-  demoIssueType: string
 }
 
 const initialForm: FormValues = {
@@ -73,10 +70,6 @@ const initialForm: FormValues = {
   routeId: '522',
   latitude: '28.6139',
   longitude: '77.2090',
-  trafficLevel: 'Medium',
-  nearSensitiveSite: false,
-  potholeDiameterCm: '',
-  demoIssueType: 'pothole',
 }
 
 function formatIssue(issue: string) {
@@ -85,10 +78,6 @@ function formatIssue(issue: string) {
 
 function priorityClass(priority: PriorityLevel) {
   return priority.toLowerCase()
-}
-
-function statusLabel(status: string) {
-  return status.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
 }
 
 const VIDEO_SAMPLE_FPS = 1
@@ -170,12 +159,12 @@ export default function App() {
   const [isLocating, setIsLocating] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<ScanResult | null>(null)
-  const [videoProgress, setVideoProgress] = useState<{ current: number, total: number, tickets: number } | null>(null)
+  const [videoProgress, setVideoProgress] = useState<{ total: number } | null>(null)
   const [reports, setReports] = useState<RoadReport[]>([])
   const [isLoadingReports, setIsLoadingReports] = useState(false)
 
   const acceptedHelp = useMemo(
-    () => isVideo ? `Video is sampled at ${VIDEO_SAMPLE_FPS} FPS (up to ${MAX_VIDEO_FRAMES} frames). Every detected frame creates a municipal ticket and sends it for dashboard synchronization.` : 'Use a clear, close image of the road problem.',
+    () => isVideo ? `Video is sampled at ${VIDEO_SAMPLE_FPS} FPS (up to ${MAX_VIDEO_FRAMES} frames). All detections are combined into one municipal ticket.` : 'Use a clear, close image of the road problem.',
     [isVideo],
   )
 
@@ -256,36 +245,20 @@ export default function App() {
     setVideoProgress(null)
     try {
       const modelFrames = isVideo ? await createFramesFromVideo(media) : [media]
-      let createdTickets = 0
-      let latestResult: ScanResult | null = null
+      setVideoProgress(isVideo ? { total: modelFrames.length } : null)
+      const request = new FormData()
+      if (isVideo) modelFrames.forEach((frame) => request.append('frames', frame))
+      else request.append('photo', modelFrames[0])
+      request.append('driverId', form.driverId)
+      request.append('busId', form.busId)
+      request.append('routeId', form.routeId)
+      request.append('latitude', form.latitude)
+      request.append('longitude', form.longitude)
 
-      for (const [index, imageForModel] of modelFrames.entries()) {
-        setVideoProgress(isVideo ? { current: index + 1, total: modelFrames.length, tickets: createdTickets } : null)
-        const request = new FormData()
-        request.append('photo', imageForModel)
-        request.append('driverId', form.driverId)
-        request.append('busId', form.busId)
-        request.append('routeId', form.routeId)
-        request.append('latitude', form.latitude)
-        request.append('longitude', form.longitude)
-        request.append('trafficLevel', form.trafficLevel)
-        request.append('nearSensitiveSite', String(form.nearSensitiveSite))
-        if (form.potholeDiameterCm) request.append('potholeDiameterCm', form.potholeDiameterCm)
-        if (form.demoIssueType) request.append('demoIssueType', form.demoIssueType)
-
-        const response = await fetch(`${apiUrl}/road-condition`, { method: 'POST', body: request })
-        const data = await response.json()
-        if (response.status === 422 && isVideo) continue
-        if (!response.ok) throw new Error(data.error ?? 'The road scan could not be completed.')
-        latestResult = data as ScanResult
-        createdTickets += 1
-        setVideoProgress(isVideo ? { current: index + 1, total: modelFrames.length, tickets: createdTickets } : null)
-      }
-
-      if (!latestResult) {
-        throw new Error('No supported road problem was detected in the sampled video frames.')
-      }
-      setResult(latestResult)
+      const response = await fetch(`${apiUrl}/road-condition${isVideo ? '/video' : ''}`, { method: 'POST', body: request })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error ?? 'The road scan could not be completed.')
+      setResult(data as ScanResult)
       await loadReports()
     } catch (scanError) {
       setError(scanError instanceof Error ? scanError.message : 'The road scan could not be completed.')
@@ -294,26 +267,10 @@ export default function App() {
     }
   }
 
-  async function updateTicket(ticketId: string, status: 'in_progress' | 'resolved') {
-    setError(null)
-    try {
-      const response = await fetch(`${apiUrl}/road-reports/${ticketId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status }),
-      })
-      const data = await response.json()
-      if (!response.ok) throw new Error(data.error ?? 'Could not update ticket.')
-      await loadReports()
-    } catch (updateError) {
-      setError(updateError instanceof Error ? updateError.message : 'Could not update ticket.')
-    }
-  }
-
   return (
     <main>
       <header className="topbar">
-        <div className="brand"><ScanSearch size={24} /><span>Urban<span>IQ</span></span></div>
+        <div className="brand"><ScanSearch size={24} /><span>Civic<span>Connect</span></span></div>
         <div className="header-label"><ShieldCheck size={16} /> Municipal road intelligence</div>
       </header>
 
@@ -361,32 +318,20 @@ export default function App() {
             <label>Longitude<input required inputMode="decimal" value={form.longitude} onChange={(event) => updateField('longitude', event.target.value)} /></label>
           </div>
 
-          <div className="field-grid two-columns options-grid">
-            <label>Traffic level<select value={form.trafficLevel} onChange={(event) => updateField('trafficLevel', event.target.value as FormValues['trafficLevel'])}><option>Low</option><option>Medium</option><option>High</option></select></label>
-            <label>Pothole diameter (cm)<input inputMode="decimal" placeholder="Optional measured size" value={form.potholeDiameterCm} onChange={(event) => updateField('potholeDiameterCm', event.target.value)} /></label>
-          </div>
-          <label className="check-row"><input type="checkbox" checked={form.nearSensitiveSite} onChange={(event) => updateField('nearSensitiveSite', event.target.checked)} /><span>Near a school, hospital, or high-risk location</span></label>
-
-          <details className="demo-options">
-            <summary>SIH demo option</summary>
-            <p>Use this only when the Roboflow model is not yet configured. A real model ignores this selection.</p>
-            <label>Demo issue type<select value={form.demoIssueType} onChange={(event) => updateField('demoIssueType', event.target.value)}><option value="pothole">Pothole</option><option value="garbage">Garbage</option><option value="flooding">Flooding</option><option value="road_blockage">Road blockage</option><option value="accident">Accident</option></select></label>
-          </details>
-
-          <button className="primary-button" type="submit" disabled={isSubmitting}>{isSubmitting ? <RefreshCw className="spin" size={18} /> : <ScanSearch size={18} />}{isSubmitting ? (videoProgress ? `Scanning frame ${videoProgress.current}/${videoProgress.total}` : 'Preparing scan…') : 'Analyze and create ticket'}</button>
-          {videoProgress && <p className="upload-help">{videoProgress.tickets} ticket{videoProgress.tickets === 1 ? '' : 's'} created; dashboard synchronization has been requested.</p>}
+          <button className="primary-button" type="submit" disabled={isSubmitting}>{isSubmitting ? <RefreshCw className="spin" size={18} /> : <ScanSearch size={18} />}{isSubmitting ? (videoProgress ? `Analyzing ${videoProgress.total} video frames…` : 'Analyzing image…') : 'Analyze and create ticket'}</button>
+          {videoProgress && <p className="upload-help">{videoProgress.total} video frames are being analysed as one report.</p>}
         </form>
 
         <aside className="result-column">
-          {error && <div className="error-box"><AlertTriangle size={19} /><div><strong>Could not complete the request</strong><p>{error}</p></div></div>}
+          {error && <div className="error-box"><AlertTriangle size={19} /><div><strong>{error.includes('did not find') ? 'No civic problem detected' : 'Could not complete the request'}</strong><p>{error.includes('did not find') ? 'No pothole, garbage, or waterlogging was found at the model confidence threshold. Try clearer evidence or a closer view of the issue.' : error}</p></div></div>}
           {result ? <ResultCard result={result} /> : <EmptyResult />}
-          <div className="how-card"><p className="eyebrow">WHAT IS SAVED</p><div><ImagePlus size={18} /><span>Photo and model detections</span></div><div><MapPin size={18} /><span>GPS, ward and municipality</span></div><div><AlertTriangle size={18} /><span>Priority, count and size estimate</span></div><div><Clock3 size={18} /><span>Ticket status and time</span></div></div>
+          <div className="how-card"><p className="eyebrow">WHAT IS SAVED</p><div><ImagePlus size={18} /><span>Evidence and model detections</span></div><div><MapPin size={18} /><span>GPS, ward and municipality</span></div><div><AlertTriangle size={18} /><span>Priority and detected-problem count</span></div><div><Clock3 size={18} /><span>Ticket number and report time</span></div></div>
         </aside>
       </div>
 
       <section className="tickets-section">
         <div className="section-heading"><div><p className="eyebrow">SQLITE ROAD_REPORTS</p><h2>Saved municipal tickets</h2></div><button type="button" className="refresh-button" onClick={() => void loadReports()} disabled={isLoadingReports}><RefreshCw className={isLoadingReports ? 'spin' : ''} size={17} /> Refresh</button></div>
-        {reports.length ? <div className="ticket-list">{reports.map((report) => <TicketRow key={report.ticketId} report={report} onUpdate={updateTicket} />)}</div> : <div className="empty-tickets">No road tickets yet. Upload an image to create the first one.</div>}
+        {reports.length ? <div className="ticket-list">{reports.map((report) => <TicketRow key={report.ticketId} report={report} />)}</div> : <div className="empty-tickets">No road tickets yet. Upload an image to create the first one.</div>}
       </section>
     </main>
   )
@@ -399,29 +344,16 @@ function EmptyResult() {
 function ResultCard({ result }: { result: ScanResult }) {
   return <section className="result-card">
     <div className="result-top"><div><p className="eyebrow">AI RESULT</p><h2>{result.issueType} detected</h2></div><span className={`priority ${priorityClass(result.priorityLevel)}`}>{result.priorityLevel}</span></div>
-    {result.modelMode === 'demo' && <div className="demo-banner"><AlertTriangle size={16} /> Demo result — not a real AI prediction.</div>}
     <div className="score-row"><div><strong>{result.priorityScore}</strong><span>/ 100 priority</span></div><div><strong>{result.confidence}%</strong><span>confidence</span></div></div>
-    <div className="metric-grid"><Metric label="Potholes" value={String(result.potholeCount)} /><Metric label="Largest size" value={result.estimatedDiameterCm ? `${result.estimatedDiameterCm} cm` : 'Measure on site'} /></div>
+    <p className="diameter-note">{result.problemCount} problem{result.problemCount === 1 ? '' : 's'} found in this upload</p>
     <div className="ticket-id"><CheckCircle2 size={18} /><div><span>Ticket created</span><strong>{result.ticketId}</strong></div></div>
     {result.municipality ? <div className="municipality"><p>ROUTED TO</p><strong>{result.municipality.name}</strong><span>Ward {result.municipality.wardNumber} · {result.municipality.wardName}</span><span>{result.municipality.department}</span></div> : <div className="municipality unassigned"><p>ROUTING REQUIRED</p><strong>No matching ward boundary</strong><span>Add the official ward GeoJSON for this location.</span></div>}
-    <p className="diameter-note">Size: {result.diameterSource}</p>
   </section>
 }
 
-function Metric({ label, value }: { label: string, value: string }) {
-  return <div className="metric"><span>{label}</span><strong>{value}</strong></div>
-}
-
-function TicketRow({ report, onUpdate }: { report: RoadReport, onUpdate: (ticketId: string, status: 'in_progress' | 'resolved') => Promise<void> }) {
-  const [isUpdating, setIsUpdating] = useState(false)
-  const update = async (status: 'in_progress' | 'resolved') => {
-    setIsUpdating(true)
-    await onUpdate(report.ticketId, status)
-    setIsUpdating(false)
-  }
+function TicketRow({ report }: { report: RoadReport }) {
   return <article className="ticket-row">
     {report.photoPath ? <img src={`${publicApiUrl}${report.photoPath}`} alt={`${formatIssue(report.issueType)} evidence`} /> : <div className="ticket-photo"><ImagePlus size={20} /></div>}
-    <div className="ticket-main"><div className="ticket-title"><strong>{formatIssue(report.issueType)}</strong><span className={`priority ${priorityClass(report.priorityLevel)}`}>{report.priorityLevel} · {report.priorityScore}</span></div><span>{report.ticketId} · {report.confidence}% confidence · {new Date(report.createdAt).toLocaleString()}</span><small>{report.municipalityName ? `${report.municipalityName} · Ward ${report.wardNumber}` : 'Ward routing required'}</small></div>
-    <div className="ticket-actions"><span className="status">{statusLabel(report.status)}</span>{report.status === 'open' && <button type="button" disabled={isUpdating} onClick={() => void update('in_progress')}>Start work</button>}{report.status !== 'resolved' && <button type="button" className="resolve" disabled={isUpdating} onClick={() => void update('resolved')}>Resolve</button>}</div>
+    <div className="ticket-main"><div className="ticket-title"><strong>{formatIssue(report.issueType)}</strong><span className={`priority ${priorityClass(report.priorityLevel)}`}>{report.priorityLevel} · {report.priorityScore}</span></div><span>{report.ticketId} · {Math.round(report.confidence * 100)}% confidence · {new Date(report.createdAt).toLocaleString()}</span><small>{report.municipalityName ? `${report.municipalityName} · Ward ${report.wardNumber}` : 'Ward routing required'}</small></div>
   </article>
 }

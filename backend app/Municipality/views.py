@@ -255,30 +255,40 @@ def status_history_data(status_update):
     }
 
 
-def category_breakdown():
+def category_breakdown(municipal_user=None):
+    """Combine citizen and model reports for the dashboard category chart."""
     labels = dict(Problem.Category.choices)
-    return [
-        {
+    combined = {}
+    for row in Problem.objects.values("category").annotate(
+        problem_count=Count("id"),
+        solved_problem_count=Count("id", filter=Q(status=Problem.Status.SOLVED)),
+        total_upvotes=Coalesce(Sum("upvote_count"), Value(0)),
+    ):
+        combined[row["category"]] = {
             "category": row["category"],
-            "category_label": labels[row["category"]],
+            "category_label": labels.get(row["category"], row["category"]),
             "problem_count": row["problem_count"],
             "solved_problem_count": row["solved_problem_count"],
             "total_upvotes": row["total_upvotes"],
         }
-        for row in (
-            Problem.objects.values("category")
-            .annotate(
-                problem_count=Count("id"),
-                solved_problem_count=Count(
-                    "id", filter=Q(status=Problem.Status.SOLVED)),
-                total_upvotes=Coalesce(Sum("upvote_count"), Value(0)),
-            )
-            .order_by("-problem_count", "category")
-        )
-    ]
+    if municipal_user is not None:
+        for row in model_report_queryset(municipal_user).values("category").annotate(
+            problem_count=Count("id"),
+            solved_problem_count=Count("id", filter=Q(status=ModelReport.Status.SOLVED)),
+        ):
+            item = combined.setdefault(row["category"], {
+                "category": row["category"],
+                "category_label": row["category"],
+                "problem_count": 0,
+                "solved_problem_count": 0,
+                "total_upvotes": 0,
+            })
+            item["problem_count"] += row["problem_count"]
+            item["solved_problem_count"] += row["solved_problem_count"]
+    return sorted(combined.values(), key=lambda item: (-item["problem_count"], item["category"]))
 
 
-def activity_trend(days):
+def activity_trend(days, municipal_user=None):
     end_date = timezone.localdate()
     start_date = end_date - timedelta(days=days - 1)
     reports_by_day = {
@@ -290,6 +300,21 @@ def activity_trend(days):
             .annotate(count=Count("id"))
         )
     }
+    model_reports_by_day = {}
+    model_solved_by_day = {}
+    if municipal_user is not None:
+        model_reports_by_day = {
+            row["day"]: row["count"] for row in model_report_queryset(municipal_user)
+            .filter(reported_at__date__gte=start_date)
+            .annotate(day=TruncDate("reported_at")).values("day")
+            .annotate(count=Count("id"))
+        }
+        model_solved_by_day = {
+            row["day"]: row["count"] for row in model_report_queryset(municipal_user)
+            .filter(resolved_at__date__gte=start_date)
+            .annotate(day=TruncDate("resolved_at")).values("day")
+            .annotate(count=Count("id"))
+        }
     solved_by_day = {
         row["day"]: row["count"]
         for row in (
@@ -302,11 +327,29 @@ def activity_trend(days):
     return [
         {
             "date": (start_date + timedelta(days=offset)).isoformat(),
-            "reported": reports_by_day.get(start_date + timedelta(days=offset), 0),
-            "solved": solved_by_day.get(start_date + timedelta(days=offset), 0),
+            "reported": reports_by_day.get(start_date + timedelta(days=offset), 0) + model_reports_by_day.get(start_date + timedelta(days=offset), 0),
+            "solved": solved_by_day.get(start_date + timedelta(days=offset), 0) + model_solved_by_day.get(start_date + timedelta(days=offset), 0),
         }
         for offset in range(days)
     ]
+
+
+def recent_activity(municipal_user, limit=8):
+    """Return one consistent, newest-first activity stream for both sources."""
+    items = []
+    for problem in Problem.objects.select_related("reported_by").order_by("-updated_at")[:limit]:
+        items.append({
+            "id": f"CC{problem.id:04d}", "category": problem.get_category_display(),
+            "status": problem.status, "reported_at": problem.created_at.isoformat(),
+            "updated_at": problem.updated_at.isoformat(), "source": "citizen",
+        })
+    for report in model_report_queryset(municipal_user).order_by("-updated_at")[:limit]:
+        items.append({
+            "id": report.route_number, "category": report.category,
+            "status": report.status, "reported_at": report.reported_at.isoformat(),
+            "updated_at": report.updated_at.isoformat(), "source": "model",
+        })
+    return sorted(items, key=lambda item: item["updated_at"], reverse=True)[:limit]
 
 
 @csrf_exempt
@@ -358,7 +401,8 @@ def dashboard(request):
     if not 7 <= days <= 365:
         return response_error("days must be between 7 and 365.")
 
-    summary = Problem.objects.aggregate(
+    model_reports = model_report_queryset(municipal_user)
+    citizen_summary = Problem.objects.aggregate(
         total_problem_count=Count("id"),
         reported_problem_count=Count(
             "id", filter=Q(status=Problem.Status.REPORTED)),
@@ -368,6 +412,19 @@ def dashboard(request):
             "id", filter=Q(status=Problem.Status.SOLVED)),
         total_upvotes=Coalesce(Sum("upvote_count"), Value(0)),
     )
+    model_summary = model_reports.aggregate(
+        total_problem_count=Count("id"),
+        reported_problem_count=Count("id", filter=Q(status=ModelReport.Status.REPORTED)),
+        in_progress_problem_count=Count("id", filter=Q(status=ModelReport.Status.IN_PROGRESS)),
+        solved_problem_count=Count("id", filter=Q(status=ModelReport.Status.SOLVED)),
+    )
+    summary = {
+        "total_problem_count": citizen_summary["total_problem_count"] + model_summary["total_problem_count"],
+        "reported_problem_count": citizen_summary["reported_problem_count"] + model_summary["reported_problem_count"],
+        "in_progress_problem_count": citizen_summary["in_progress_problem_count"] + model_summary["in_progress_problem_count"],
+        "solved_problem_count": citizen_summary["solved_problem_count"] + model_summary["solved_problem_count"],
+        "total_upvotes": citizen_summary["total_upvotes"],
+    }
     total = summary["total_problem_count"]
     solved = summary["solved_problem_count"]
     summary["resolution_rate_percent"] = round(
@@ -391,23 +448,48 @@ def dashboard(request):
         .select_related("reported_by", "assigned_to")
         .order_by("-upvote_count", "created_at")[:5]
     )
+    today = timezone.localdate()
+    week_start = today - timedelta(days=6)
+    received_week = Problem.objects.filter(created_at__date__gte=week_start).count() + model_reports.filter(reported_at__date__gte=week_start).count()
+    resolved_week = Problem.objects.filter(resolved_at__date__gte=week_start).count() + model_reports.filter(resolved_at__date__gte=week_start).count()
+    pending = summary["reported_problem_count"] + summary["in_progress_problem_count"]
+    overdue = Problem.objects.filter(status__in=[Problem.Status.REPORTED, Problem.Status.IN_PROGRESS], created_at__date__lt=today - timedelta(days=7)).count() + model_reports.filter(status__in=[ModelReport.Status.REPORTED, ModelReport.Status.IN_PROGRESS], reported_at__date__lt=today - timedelta(days=7)).count()
+    durations = [
+        (item.resolved_at - item.created_at).total_seconds() / 86400
+        for item in Problem.objects.exclude(resolved_at=None).only("created_at", "resolved_at")
+        if item.resolved_at
+    ] + [
+        (item.resolved_at - item.reported_at).total_seconds() / 86400
+        for item in model_reports.select_related(None).exclude(resolved_at=None).only("reported_at", "resolved_at")
+        if item.resolved_at
+    ]
+    analytics = {
+        "received_this_week": received_week,
+        "resolved_this_week": resolved_week,
+        "pending_complaints": pending,
+        "overdue_complaints": overdue,
+        "resolution_rate_percent": summary["resolution_rate_percent"],
+        "average_resolution_days": round(sum(durations) / len(durations), 1) if durations else 0,
+    }
     return JsonResponse(
         {
             "summary": summary,
-            "category_breakdown": category_breakdown(),
+            "category_breakdown": category_breakdown(municipal_user),
             "city_breakdown": list(cities),
-            "activity_trend": activity_trend(days),
+            "activity_trend": activity_trend(days, municipal_user),
+            "recent_activity": recent_activity(municipal_user),
+            "analytics": analytics,
             "priority_problems": [municipal_problem_data(problem, request) for problem in priority_problems],
             "model_report_summary": {
-                "total": model_report_queryset(municipal_user).count(),
-                "critical": model_report_queryset(municipal_user).filter(
+                "total": model_reports.count(),
+                "critical": model_reports.filter(
                     priority_level=ModelReport.PriorityLevel.CRITICAL,
                     status__in=[ModelReport.Status.REPORTED, ModelReport.Status.IN_PROGRESS],
                 ).count(),
             },
             "priority_model_reports": [
                 model_report_data(report, request)
-                for report in model_report_queryset(municipal_user).exclude(
+                for report in model_reports.exclude(
                     status=ModelReport.Status.SOLVED).order_by(
                         "-priority_score", "-reported_at")[:5]
             ],

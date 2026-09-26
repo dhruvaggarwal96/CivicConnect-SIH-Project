@@ -44,9 +44,7 @@ const departments = [
     "Roads & Infrastructure",
     "Sanitation",
     "Water Supply",
-    "Street Lighting",
     "Drainage",
-    "Public Safety",
 ];
 const statuses = ["New", "In Progress", "Resolved"];
 const categories = [
@@ -683,6 +681,7 @@ function Overview({
     setActive,
 }) {
     const count = (condition) => complaints.filter(condition).length;
+    const liveSummary = summary || {};
     return (
         <div className="space-y-7">
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
@@ -702,27 +701,27 @@ function Overview({
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
                 <StatCard
                     label="Total reports"
-                    value={complaints.length}
+                    value={liveSummary.total_problem_count ?? complaints.length}
                     trend="Live"
                     icon={ClipboardList}
                 />
                 <StatCard
                     label="New reports"
-                    value={count((item) => item.status === "New")}
+                    value={liveSummary.reported_problem_count ?? count((item) => item.status === "New")}
                     trend="Live"
                     icon={FileText}
                     tone="teal"
                 />
                 <StatCard
                     label="In Progress"
-                    value={count((item) => item.status === "In Progress")}
+                    value={liveSummary.in_progress_problem_count ?? count((item) => item.status === "In Progress")}
                     trend="Live"
                     icon={Activity}
                     tone="amber"
                 />
                 <StatCard
                     label="Resolved"
-                    value={count((item) => item.status === "Resolved")}
+                    value={liveSummary.solved_problem_count ?? count((item) => item.status === "Resolved")}
                     trend="Live"
                     icon={CheckCircle2}
                     tone="teal"
@@ -799,21 +798,18 @@ function Overview({
                         </div>
                         <Activity size={18} className="text-[#3972a7]" />
                     </div>
-                    {(dashboard?.category_breakdown || [])
-                        .slice(0, 4)
-                        .map((item) => (
+                    {(dashboard?.recent_activity || []).slice(0, 6).map((item) => (
                             <div
-                                key={item.category}
+                                key={`${item.source}-${item.id}`}
                                 className="flex gap-3 border-b border-[#f0f2f5] py-3 last:border-0"
                             >
                                 <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#4db7ab]" />
                                 <div>
                                     <p className="text-[11px] font-semibold text-[#52647b]">
-                                        {item.category_label}
+                                        {item.id} · {item.category}
                                     </p>
                                     <p className="mt-1 text-[10px] text-[#99a5b2]">
-                                        {item.problem_count} reports ·{" "}
-                                        {item.solved_problem_count} resolved
+                                        {item.source === "model" ? "AI model report" : "Citizen report"} · {new Date(item.updated_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
                                     </p>
                                 </div>
                             </div>
@@ -1070,7 +1066,13 @@ function HotspotsView() {
     );
 }
 
-function AnalyticsView({ complaints }) {
+function AnalyticsView({ complaints, dashboard }) {
+    const analytics = dashboard?.analytics || {};
+    const trend = (dashboard?.activity_trend || []).slice(-7);
+    const maxTrend = Math.max(1, ...trend.flatMap((item) => [item.reported, item.solved]));
+    const categoryRows = (dashboard?.category_breakdown || [])
+        .filter((item) => item.category.toLowerCase() !== "streetlight")
+        .slice(0, 7);
     return (
         <div className="space-y-6">
             <SectionTitle
@@ -1082,45 +1084,42 @@ function AnalyticsView({ complaints }) {
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
                 <StatCard
                     label="Received this week"
-                    value="38"
-                    trend="+6%"
+                    value={analytics.received_this_week ?? 0}
+                    trend="Live"
                     icon={TrendingUp}
                 />
                 <StatCard
                     label="Resolved this week"
-                    value="27"
-                    trend="+12%"
+                    value={analytics.resolved_this_week ?? 0}
+                    trend="Live"
                     icon={CheckCircle2}
                     tone="teal"
                 />
                 <StatCard
                     label="Pending complaints"
-                    value={
-                        complaints.filter((item) => item.status !== "Resolved")
-                            .length + 25
-                    }
-                    trend="-4%"
+                    value={analytics.pending_complaints ?? complaints.filter((item) => item.status !== "Resolved").length}
+                    trend="Live"
                     icon={Clock3}
                     tone="amber"
                 />
                 <StatCard
                     label="Overdue complaints"
-                    value="7"
-                    trend="-3%"
+                    value={analytics.overdue_complaints ?? 0}
+                    trend="Live"
                     icon={AlertTriangle}
                     tone="red"
                 />
                 <StatCard
                     label="Resolution rate"
-                    value="71%"
-                    trend="+5%"
+                    value={`${analytics.resolution_rate_percent ?? 0}%`}
+                    trend="Live"
                     icon={Gauge}
                     tone="teal"
                 />
                 <StatCard
                     label="Avg. resolution"
-                    value="2.4d"
-                    trend="-8%"
+                    value={`${analytics.average_resolution_days ?? 0}d`}
+                    trend="Live"
                     icon={Activity}
                     tone="indigo"
                 />
@@ -1139,20 +1138,20 @@ function AnalyticsView({ complaints }) {
                         <BarChart3 size={18} className="text-[#3972a7]" />
                     </div>
                     <div className="mt-7 flex h-48 items-end gap-3 border-b border-l border-[#dce5eb] px-4 pb-2">
-                        {[45, 63, 52, 71, 58, 84, 68].map((height, index) => (
+                        {trend.map((item) => (
                             <div
-                                key={index}
+                                key={item.date}
                                 className="flex h-full flex-1 items-end gap-1"
                             >
                                 <span
                                     className="w-1/2 rounded-t bg-[#9db9d7]"
-                                    style={{ height: `${height}%` }}
+                                    title={`${item.reported} received`}
+                                    style={{ height: `${(item.reported / maxTrend) * 100}%` }}
                                 />
                                 <span
                                     className="w-1/2 rounded-t bg-[#56b8ac]"
-                                    style={{
-                                        height: `${Math.max(25, height - 20)}%`,
-                                    }}
+                                    title={`${item.solved} resolved`}
+                                    style={{ height: `${(item.solved / maxTrend) * 100}%` }}
                                 />
                             </div>
                         ))}
@@ -1181,19 +1180,17 @@ function AnalyticsView({ complaints }) {
                         <PieChart size={18} className="text-[#2e9e91]" />
                     </div>
                     <div className="mt-5 space-y-3">
-                        {categories.map((item, index) => (
-                            <div key={item}>
+                        {categoryRows.map((item, index) => (
+                            <div key={item.category}>
                                 <div className="mb-1 flex justify-between text-[10px] text-[#718197]">
-                                    <span>{item}</span>
-                                    <span>
-                                        {[32, 24, 18, 15, 11, 8][index]}
-                                    </span>
+                                    <span>{item.category_label}</span>
+                                    <span>{item.problem_count}</span>
                                 </div>
                                 <div className="h-2 rounded-full bg-[#edf1f4]">
                                     <div
                                         className={`h-full rounded-full ${["bg-[#3972a7]", "bg-[#4bb8aa]", "bg-[#d8a246]", "bg-[#7781b9]", "bg-[#6da4ae]", "bg-[#cf7770]"][index]}`}
                                         style={{
-                                            width: `${[82, 63, 48, 39, 29, 21][index]}%`,
+                                            width: `${Math.round((item.problem_count / Math.max(1, categoryRows[0]?.problem_count || 1)) * 100)}%`,
                                         }}
                                     />
                                 </div>
@@ -1384,7 +1381,7 @@ export default function MunicipalPortal() {
                 setComplaints([
                     ...modelResult.model_reports.map(normalizeModelReport),
                     ...problemResult.problems.map(normalizeProblem),
-                ].sort((first, second) => second.score - first.score));
+                ].sort((first, second) => new Date(second.reported_at || 0) - new Date(first.reported_at || 0)));
                 setStaff(staffResult.staff);
                 setDashboard(dashboardResult);
                 setMunicipalUser(meResult.municipal_user);
@@ -1449,7 +1446,7 @@ export default function MunicipalPortal() {
         ) : active === "Departments" ? (
             <DepartmentsView complaints={complaints} />
         ) : active === "Analytics" ? (
-            <AnalyticsView complaints={complaints} />
+            <AnalyticsView complaints={complaints} dashboard={dashboard} />
         ) : active === "Reports" ? (
             <ReportsView />
         ) : active === "Notifications" ? (

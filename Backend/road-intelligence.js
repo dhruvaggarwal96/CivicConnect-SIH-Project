@@ -6,6 +6,7 @@ const express = require('express');
 const multer = require('multer');
 
 const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+const MAX_VIDEO_FRAMES = 20;
 const SUPPORTED_ISSUES = new Set(['pothole', 'garbage', 'flooding', 'road_blockage', 'accident']);
 const STATUSES = new Set(['open', 'assigned', 'in_progress', 'resolved']);
 
@@ -22,7 +23,8 @@ const storage = multer.diskStorage({
 
 const upload = multer({
   storage,
-  limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 },
+  // Video uploads arrive as up to MAX_VIDEO_FRAMES sampled JPEG frames.
+  limits: { fileSize: MAX_UPLOAD_BYTES, files: MAX_VIDEO_FRAMES },
   fileFilter: (_request, file, callback) => {
     callback(null, ['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype));
   },
@@ -398,8 +400,14 @@ async function createRoadIntelligence({ run, get, all }) {
     return retryable.length;
   }
 
-  router.post('/road-condition', upload.single('photo'), async (request, response, next) => {
+  async function createRoadCondition(request, response, next) {
     try {
+      request.body ??= {};
+      const sourceFiles = Array.isArray(request.files) ? request.files : request.file ? [request.file] : [];
+      const deleteSourceFiles = (exceptPath = '') => sourceFiles.forEach((file) => {
+        if (file.path !== exceptPath) fs.unlink(file.path, () => {});
+      });
+      request.file = sourceFiles[0];
       const busId = cleanText(request.body.busId) || null;
       const driverId = cleanText(request.body.driverId);
       const routeId = cleanText(request.body.routeId) || null;
@@ -410,18 +418,20 @@ async function createRoadIntelligence({ run, get, all }) {
       const manualDiameterCm = cleanNumber(request.body.potholeDiameterCm);
       const demoIssueType = normalizeIssue(request.body.demoIssueType);
 
-      if (!request.file) return response.status(400).json({ error: 'A JPG, PNG, or WEBP road photo is required.' });
+      if (!request.file) return response.status(400).json({ error: 'At least one JPG, PNG, or WEBP frame is required.' });
       if (!driverId || !validLatitude(latitude) || !validLongitude(longitude)) {
-        fs.unlink(request.file.path, () => {});
+        deleteSourceFiles();
         return response.status(400).json({ error: 'driverId, valid latitude, and valid longitude are required.' });
       }
       if (manualDiameterCm !== null && (manualDiameterCm <= 0 || manualDiameterCm > 500)) {
-        fs.unlink(request.file.path, () => {});
+        deleteSourceFiles();
         return response.status(400).json({ error: 'Pothole diameter must be between 1 and 500 cm when provided.' });
       }
 
-      const modelResult = await runRoadModel(request.file.path, request.file.mimetype, demoIssueType);
-      const detections = (Array.isArray(modelResult.predictions) ? modelResult.predictions : [])
+      // A video is already reduced to a small set of frames by the browser.
+      // Analyse every frame, then make one consolidated ticket for the upload.
+      const modelResults = await Promise.all(sourceFiles.map((file) => runRoadModel(file.path, file.mimetype, demoIssueType)));
+      const detections = modelResults.flatMap((modelResult, frameIndex) => (Array.isArray(modelResult.predictions) ? modelResult.predictions : [])
         .map((prediction) => ({
           issueType: normalizeIssue(prediction.class || prediction.issueType),
           confidence: Number(prediction.confidence ?? 0),
@@ -429,13 +439,19 @@ async function createRoadIntelligence({ run, get, all }) {
           y: Number(prediction.y ?? 0),
           width: Number(prediction.width ?? 0),
           height: Number(prediction.height ?? 0),
+          frameIndex,
         }))
-        .filter((prediction) => prediction.issueType && SUPPORTED_ISSUES.has(prediction.issueType) && prediction.confidence >= 0.25);
+        .filter((prediction) => prediction.issueType && SUPPORTED_ISSUES.has(prediction.issueType) && prediction.confidence >= 0.25));
 
       if (!detections.length) {
-        fs.unlink(request.file.path, () => {});
-        return response.status(422).json({ error: 'The model did not find a supported road problem in this photo.' });
+        deleteSourceFiles();
+        return response.status(422).json({ error: 'The model did not find a supported road problem in this upload.' });
       }
+
+      const representativeIndex = detections.reduce((best, detection) => detection.confidence > best.confidence ? detection : best).frameIndex;
+      const representativeFile = sourceFiles[representativeIndex] || sourceFiles[0];
+      deleteSourceFiles(representativeFile.path);
+      const modelResult = modelResults[representativeIndex] || modelResults[0];
 
       const grouped = Object.values(Object.groupBy(detections, (prediction) => prediction.issueType));
       const mainGroup = grouped.sort((first, second) => second.length - first.length || Math.max(...second.map((item) => item.confidence)) - Math.max(...first.map((item) => item.confidence)))[0];
@@ -456,7 +472,7 @@ async function createRoadIntelligence({ run, get, all }) {
       const priority = calculatePriority({ issueType, potholeCount: potholes.length, maximumDiameterCm: maxPotholeDiameterCm ?? 0, trafficLevel, nearSensitiveSite, repeatedReports });
       const jurisdiction = await findJurisdiction(latitude, longitude);
       const createdAt = new Date().toISOString();
-      const photoPath = `/uploads/${path.basename(request.file.path)}`;
+      const photoPath = `/uploads/${path.basename(representativeFile.path)}`;
 
       const created = await run(
         `INSERT INTO road_reports (
@@ -502,6 +518,7 @@ async function createRoadIntelligence({ run, get, all }) {
         ticketId,
         issueType: displayIssue(issueType),
         confidence: Math.round(confidence * 100),
+        problemCount: detections.length,
         potholeCount: potholes.length,
         estimatedDiameterCm: maxPotholeDiameterCm,
         diameterSource,
@@ -521,7 +538,10 @@ async function createRoadIntelligence({ run, get, all }) {
     } catch (error) {
       return next(error);
     }
-  });
+  }
+
+  router.post('/road-condition', upload.single('photo'), createRoadCondition);
+  router.post('/road-condition/video', upload.array('frames', MAX_VIDEO_FRAMES), createRoadCondition);
 
   router.get('/road-reports', async (request, response, next) => {
     try {

@@ -36,13 +36,22 @@ function developmentServerUrl() {
     return "http://127.0.0.1:8000";
 }
 
-// EXPO_PUBLIC_API_URL takes precedence for EAS/deployed builds. During local
-// Expo development, hostUri makes a phone on the same Wi-Fi use the computer's
-// LAN address automatically.
-export const API_BASE_URL = withoutTrailingSlash(
+// During local Expo development, always prefer the current Metro host. This
+// avoids a stale DHCP address in .env (for example, 192.168.1.100 after the
+// computer has moved to 192.168.1.102). Deployed builds still use the explicit
+// EXPO_PUBLIC_API_URL value.
+const configuredApiUrl =
     process.env.EXPO_PUBLIC_API_URL ??
-        (Constants.expoConfig?.extra?.apiUrl as string | undefined) ??
-        developmentServerUrl(),
+    (Constants.expoConfig?.extra?.apiUrl as string | undefined);
+const expoHost = Constants.expoConfig?.hostUri
+    ?.replace(/^https?:\/\//, "")
+    .split(":")[0];
+const developmentApiUrl = expoHost ? `http://${expoHost}:8000` : undefined;
+
+export const API_BASE_URL = withoutTrailingSlash(
+    __DEV__ && developmentApiUrl
+        ? developmentApiUrl
+        : configuredApiUrl ?? developmentServerUrl(),
 );
 
 let accessToken: string | null = null;

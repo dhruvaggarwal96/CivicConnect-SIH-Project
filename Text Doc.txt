@@ -28,6 +28,7 @@ terminal-
 cd C:\Users\LENOVO\Desktop\Again\Backend
 py manage.py runserver 0.0.0.0:8000
 
+localhost:8000/admin
 ---------------------------App--------------------------- 
 terminal - 
 cd C:\Users\LENOVO\Desktop\Again\App
