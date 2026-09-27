@@ -100,7 +100,7 @@ def infer_with_roboflow(image_base64: str) -> dict:
         if response.status_code == 404:
             raise HTTPException(
                 status_code=503,
-                detail="Roboflow could not find the configured model. Confirm its project ID, version, deployment status, and workspace access.",
+                detail="Roboflow has no deployable model for this project/version. Train the Roboflow version successfully and deploy it, then restart the model service.",
             )
         if response.status_code >= 400:
             raise HTTPException(

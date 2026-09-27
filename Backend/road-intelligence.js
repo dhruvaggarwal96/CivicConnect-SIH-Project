@@ -317,6 +317,40 @@ async function createRoadIntelligence({ run, get, all }) {
     );
   }
 
+  // Keep the local model backend's routing catalogue aligned with the
+  // Django dashboard's two test municipalities. These are deliberately
+  // labelled test boundaries and can be replaced with official GeoJSON.
+  const testJurisdictions = [
+    {
+      municipality: ['TEST-NORTH-MC', 'Test North Municipal Corporation', 'North Civic Operations', 'North Control Officer', '+91-00000-00001', 'north@example.gov.in'],
+      ward: ['TEST-NORTH-WARD-1', '1', 'North Test Ward', [[77.10, 28.70], [77.20, 28.70], [77.20, 28.80], [77.10, 28.80]]],
+    },
+    {
+      municipality: ['TEST-EAST-MC', 'Test East Municipal Corporation', 'East Civic Operations', 'East Control Officer', '+91-00000-00002', 'east@example.gov.in'],
+      ward: ['TEST-EAST-WARD-1', '1', 'East Test Ward', [[77.30, 28.70], [77.40, 28.70], [77.40, 28.80], [77.30, 28.80]]],
+    },
+  ];
+  for (const jurisdiction of testJurisdictions) {
+    const [municipalityId, municipalityName, departmentName, contactName, contactPhone, contactEmail] = jurisdiction.municipality;
+    const [wardId, wardNumber, wardName, boundary] = jurisdiction.ward;
+    const municipality = await get('SELECT id FROM municipalities WHERE id = ?', [municipalityId]);
+    if (!municipality) {
+      await run(
+        `INSERT INTO municipalities (id, name, department_name, contact_name, contact_phone, contact_email)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [municipalityId, municipalityName, departmentName, contactName, contactPhone, contactEmail],
+      );
+    }
+    const ward = await get('SELECT id FROM wards WHERE id = ?', [wardId]);
+    if (!ward) {
+      await run(
+        `INSERT INTO wards (id, municipality_id, ward_number, name, boundary_geojson)
+         VALUES (?, ?, ?, ?, ?)`,
+        [wardId, municipalityId, wardNumber, wardName, JSON.stringify(boundary)],
+      );
+    }
+  }
+
   async function findJurisdiction(latitude, longitude) {
     const wards = await all(`
       SELECT w.id AS wardId, w.ward_number AS wardNumber, w.name AS wardName, w.boundary_geojson AS boundaryGeojson,

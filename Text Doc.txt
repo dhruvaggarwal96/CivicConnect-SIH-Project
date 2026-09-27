@@ -9,6 +9,13 @@ Password: CivicConnect@2026
 App
 Email - dhruv@gmail.com
 password - @IAMDHRUV@9058
+
+---------------------------Ward Boundaries Checkup ---------------------------
+| Municipality | Email | Password | Test coordinates |
+|---|---|---|---|
+| Test North Municipal Corporation | `north@civicconnect.com` | `NorthCivic@2026` | Latitude `28.7500`, Longitude `77.1500` |
+| Test East Municipal Corporation | `east@civicconnect.com` | `EastCivic@2026` | Latitude `28.7500`, Longitude `77.3500` |
+
 ---------------------------Model---------------------------
 terminal 1 - 
 cd 'C:\Users\LENOVO\Desktop\Again\Backend\ml-service'
